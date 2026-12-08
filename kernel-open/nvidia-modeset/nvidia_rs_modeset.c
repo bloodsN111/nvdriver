@@ -1825,6 +1825,7 @@ static struct nv_rs_kms_memory *kms_alloc_memory(struct nv_rs_kms_device *dev,
 				entry->mem.is_vidmem = 1;
 				entry->mem.no_scanout = 0;
 				entry->mem.vram_offset = vram_off;
+				entry->mem.vram_resolved = 1;
 				entry->mem.vram_token = 0;
 				entry->mem.bar1_phys = bar1_phys;
 				entry->mem.rm_mem_handle = h_mem;
@@ -1904,6 +1905,7 @@ static struct nv_rs_kms_memory *kms_alloc_memory(struct nv_rs_kms_device *dev,
 			entry->mem.is_vidmem = 1;
 			entry->mem.no_scanout = 0;
 			entry->mem.vram_offset = va.vram_offset;
+			entry->mem.vram_resolved = 1;
 			entry->mem.vram_token = va.token;
 			entry->mem.bar1_phys = va.bar1_phys;
 			entry->mem.refcount = 1;
@@ -2085,6 +2087,7 @@ static struct nv_rs_kms_memory *kms_import_memory_fd(struct nv_rs_kms_device *de
 			}
 			entry->mem.is_vidmem = 1;
 			entry->mem.vram_offset = va.vram_offset;
+			entry->mem.vram_resolved = 1;
 			entry->mem.bar1_phys = va.bar1_phys;
 			entry->mem.block_linear = (va.pte_kind != 0) ? 1 : 0;
 			entry->mem.size = va.size;
@@ -3180,9 +3183,12 @@ static int kms_hw_commit_head(struct nv_rs_kms_device *dev,
 			  commit->primary_mem ? (unsigned long long)commit->primary_mem->vram_offset : 0ULL,
 			  (unsigned long long)commit->fb_offset,
 			  (unsigned long long)commit->primary_dma_addr, (unsigned long long)addr);
-		/* Never emit a Blackwell C9/CA VALID=1 surface descriptor pointing at DMA 0x0.
-		 * VRAM offset 0 is a valid scanout address (first BAR1 allocation lands there). */
-		if (dev->caps.window_channel_class >= 0xc97eU && !is_vid && addr == 0ULL)
+		/* Never emit a Blackwell C9/CA VALID=1 surface descriptor pointing at DMA 0x0
+		 * or at a VRAM address that was never resolved (e.g. an import flagged as
+		 * vidmem whose backing query failed). A resolved VRAM offset 0 is valid: the
+		 * first BAR1 allocation (fbdev) lands there. */
+		if (dev->caps.window_channel_class >= 0xc97eU &&
+		    (is_vid ? !commit->primary_mem->vram_resolved : addr == 0ULL))
 			goto out_cursor_imm;
 
 		if (is_bl) {
@@ -3331,6 +3337,10 @@ static int kms_get_crc32(struct nv_rs_kms_device *dev, u32 head,
 	if (out_crc)
 		*out_crc = 0;
 	hs = &dev->heads[head];
+	/* C9+: CRC capture is never armed (no ctxdma; SURFACE_ADDRESS_*_CRC not wired yet),
+	 * so the notifier would only return stale data. Report it as unsupported. */
+	if (nvdisp_core_is_c9plus(dev))
+		return -EOPNOTSUPP;
 	if (!dev->disp_bar0 || !dev->hw_channels_ready ||
 	    !hs->crc_notifier_ready || !hs->crc_notifier_buf.cpu_va)
 		return -ENODEV;

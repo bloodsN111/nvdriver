@@ -30,24 +30,8 @@ pub(crate) struct Requested {
     pub size: usize,
 }
 
-/// Why [`request_cstr`] holds nothing; any handle the loader returned was released.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RequestError {
-    /// The loader's errno (or -EINVAL from [`request_bytes`] for a bad path).
-    Loader(i32),
-    /// The loader reported success without data.
-    NoData,
-}
-
-impl RequestError {
-    /// The errno the callers report: the loader's own, or -EIO for [`Self::NoData`].
-    pub(crate) fn errno(self) -> i32 {
-        match self {
-            Self::Loader(error) => error,
-            Self::NoData => -5,
-        }
-    }
-}
+/// A failed request holds nothing; any returned handle was released.
+pub(crate) use nv_rs_core::gpu::gsp_image::FirmwareRequestError as RequestError;
 
 /// `nv_rs_firmware_request` for the NUL-terminated `name`.
 /// # Safety
@@ -145,6 +129,9 @@ impl LoadedPack {
     ) -> Result<Self, Error> {
         use nv_rs_core::gpu::legacy_hal::chip::ChipId;
         let path = match chip_id {
+            // Kepler uses the 470 line; the 580.178.04 extractor ships no Kepler
+            // pre-GSP pack. The boot path refuses Kepler before requesting any pack.
+            ChipId::Gk104 | ChipId::Gk106 | ChipId::Gk107 => return Err(Error::Request(-95)),
             ChipId::Gm107 | ChipId::Gm108 | ChipId::Gm200 | ChipId::Gm204 | ChipId::Gm206 => GM20X,
             ChipId::Gp100 => GP100,
             ChipId::Gp102 | ChipId::Gp104 | ChipId::Gp106 | ChipId::Gp107 | ChipId::Gp108 => GP10X,
